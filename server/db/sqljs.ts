@@ -40,12 +40,15 @@ export class SqlJsDatabase {
     const migrationsDir = path.join(__dirname, "../migrations");
     
     if (!fs.existsSync(migrationsDir)) {
+      console.log("No migrations directory found");
       return;
     }
 
     const files = fs.readdirSync(migrationsDir)
       .filter(file => file.endsWith(".sql"))
       .sort();
+
+    console.log("Found migration files:", files);
 
     for (const file of files) {
       const migrationName = file.replace(".sql", "");
@@ -58,23 +61,29 @@ export class SqlJsDatabase {
         );
         
         if (result.length > 0 && result[0].values.length > 0) {
+          console.log(`Migration ${migrationName} already applied`);
           continue; // Migration already applied
         }
       } catch (err) {
-        // _migrations table doesn't exist yet, that's fine
+        console.log(`_migrations table doesn't exist yet for ${migrationName}, proceeding...`);
       }
 
       // Run migration
       const migrationPath = path.join(migrationsDir, file);
       const migrationSql = fs.readFileSync(migrationPath, "utf-8");
       
+      console.log(`Running migration ${migrationName}...`);
       this.db.exec(migrationSql);
       
       // Record migration
-      this.db.exec(
-        "INSERT INTO _migrations (name) VALUES (?)",
-        [migrationName]
-      );
+      try {
+        this.db.run(
+          "INSERT INTO _migrations (name) VALUES (?)",
+          [migrationName]
+        );
+      } catch (err) {
+        console.log("Error recording migration:", err);
+      }
 
       console.log(`Applied migration: ${migrationName}`);
     }
@@ -91,29 +100,58 @@ export class SqlJsDatabase {
   }
 
   exec(sql: string, params: any[] = []) {
-    const stmt = this.db.prepare(sql);
-    const result = stmt.run(params);
-    stmt.free();
-    return result;
+    try {
+      this.db.run(sql, params);
+      return { changes: this.db.getRowsModified() };
+    } catch (error) {
+      console.error("SQL exec error:", error, "SQL:", sql, "Params:", params);
+      throw error;
+    }
   }
 
   get(sql: string, params: any[] = []) {
-    const stmt = this.db.prepare(sql);
-    const result = stmt.getAsObject(params);
-    stmt.free();
-    return result;
+    try {
+      const results = this.db.exec(sql, params);
+      if (results.length === 0 || results[0].values.length === 0) {
+        return undefined;
+      }
+      
+      const columns = results[0].columns;
+      const values = results[0].values[0];
+      const result = {};
+      
+      for (let i = 0; i < columns.length; i++) {
+        result[columns[i]] = values[i];
+      }
+      
+      return result;
+    } catch (error) {
+      console.error("SQL get error:", error, "SQL:", sql, "Params:", params);
+      return undefined;
+    }
   }
 
   all(sql: string, params: any[] = []) {
-    const stmt = this.db.prepare(sql);
-    const results = [];
-    
-    while (stmt.step()) {
-      results.push(stmt.getAsObject());
+    try {
+      const results = this.db.exec(sql, params);
+      if (results.length === 0) {
+        return [];
+      }
+      
+      const columns = results[0].columns;
+      const values = results[0].values;
+      
+      return values.map(row => {
+        const result = {};
+        for (let i = 0; i < columns.length; i++) {
+          result[columns[i]] = row[i];
+        }
+        return result;
+      });
+    } catch (error) {
+      console.error("SQL all error:", error, "SQL:", sql, "Params:", params);
+      return [];
     }
-    
-    stmt.free();
-    return results;
   }
 
   async tx(callback: (db: SqlJsDatabase) => Promise<any>) {

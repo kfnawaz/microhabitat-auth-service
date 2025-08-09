@@ -26,39 +26,69 @@ export interface IStorage {
 export class SqlJsStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
     const result = db.get("SELECT * FROM users WHERE id = ?", [id]);
-    return result ? (result as User) : undefined;
+    if (result) {
+      // Map database column names to User interface
+      const user: User = {
+        id: result.id,
+        name: result.name,
+        email: result.email,
+        phone: result.phone,
+        passwordHash: result.password_hash, // Map snake_case to camelCase
+        role: result.role,
+        createdAt: result.created_at,
+        updatedAt: result.updated_at,
+      };
+      return user;
+    }
+    return undefined;
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
     const result = db.get("SELECT * FROM users WHERE email = ?", [email]);
-    return result ? (result as User) : undefined;
+    
+    if (result) {
+      // Map database column names to User interface
+      const user: User = {
+        id: result.id,
+        name: result.name,
+        email: result.email,
+        phone: result.phone,
+        passwordHash: result.password_hash, // Map snake_case to camelCase
+        role: result.role,
+        createdAt: result.created_at,
+        updatedAt: result.updated_at,
+      };
+      return user;
+    }
+    return undefined;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    return db.tx(async () => {
-      const id = randomUUID();
-      const passwordHash = await this.hashPassword(insertUser.password);
-      const now = new Date().toISOString();
-      
-      const user: User = {
-        id,
-        name: insertUser.name,
-        email: insertUser.email,
-        phone: insertUser.phone || null,
-        passwordHash,
-        role: insertUser.role || "tenant",
-        createdAt: now,
-        updatedAt: now,
-      };
+    const id = randomUUID();
+    const passwordHash = await this.hashPassword(insertUser.password);
+    const now = new Date().toISOString();
+    
+    const user: User = {
+      id,
+      name: insertUser.name,
+      email: insertUser.email,
+      phone: insertUser.phone || null,
+      passwordHash,
+      role: insertUser.role || "tenant",
+      createdAt: now,
+      updatedAt: now,
+    };
 
-      db.exec(
-        `INSERT INTO users (id, name, email, phone, password_hash, role, created_at, updated_at) 
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [user.id, user.name, user.email, user.phone, user.passwordHash, user.role, user.createdAt, user.updatedAt]
-      );
+    const result = db.exec(
+      `INSERT INTO users (id, name, email, phone, password_hash, role, created_at, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [user.id, user.name, user.email, user.phone, user.passwordHash, user.role, user.createdAt, user.updatedAt]
+    );
+    
+    // Persist to disk immediately
+    await db.persistToFile();
 
-      return user;
-    });
+    return user;
   }
 
   async updateUser(id: string, updates: Partial<User>): Promise<User | undefined> {
@@ -86,7 +116,17 @@ export class SqlJsStorage implements IStorage {
   }
 
   async getAllUsers(): Promise<User[]> {
-    return db.all("SELECT * FROM users ORDER BY created_at DESC") as User[];
+    const results = db.all("SELECT * FROM users ORDER BY created_at DESC");
+    return results.map(result => ({
+      id: result.id,
+      name: result.name,
+      email: result.email,
+      phone: result.phone,
+      passwordHash: result.password_hash, // Map snake_case to camelCase
+      role: result.role,
+      createdAt: result.created_at,
+      updatedAt: result.updated_at,
+    }));
   }
 
   async createRefreshToken(token: RefreshToken): Promise<RefreshToken> {
@@ -102,7 +142,17 @@ export class SqlJsStorage implements IStorage {
 
   async getRefreshToken(token: string): Promise<RefreshToken | undefined> {
     const result = db.get("SELECT * FROM refresh_tokens WHERE token = ?", [token]);
-    return result ? (result as RefreshToken) : undefined;
+    if (result) {
+      const refreshToken: RefreshToken = {
+        id: result.id,
+        userId: result.user_id, // Map snake_case to camelCase
+        token: result.token,
+        createdAt: result.created_at,
+        expiresAt: result.expires_at,
+      };
+      return refreshToken;
+    }
+    return undefined;
   }
 
   async deleteRefreshToken(token: string): Promise<boolean> {
