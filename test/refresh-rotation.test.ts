@@ -49,6 +49,9 @@ describe("Refresh Token Rotation", () => {
 
     const initialRefreshToken = loginResponse.body.refreshToken;
 
+    // Wait to ensure different timestamp
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     // First refresh call - should succeed
     const firstRefreshResponse = await request
       .post("/auth/refresh")
@@ -58,6 +61,10 @@ describe("Refresh Token Rotation", () => {
 
     expect(firstRefreshResponse.status).toBe(200);
     expect(firstRefreshResponse.body).toHaveProperty("accessToken");
+    expect(firstRefreshResponse.body).toHaveProperty("refreshToken");
+
+    // Wait to ensure different timestamp
+    await new Promise(resolve => setTimeout(resolve, 100));
 
     // Second refresh call with the same old token - should fail
     const secondRefreshResponse = await request

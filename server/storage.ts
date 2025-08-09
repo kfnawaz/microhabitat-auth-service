@@ -15,7 +15,9 @@ export interface IStorage {
   // Refresh token operations
   createRefreshToken(token: RefreshToken): Promise<RefreshToken>;
   getRefreshToken(token: string): Promise<RefreshToken | undefined>;
+  getRefreshTokensByUserId(userId: string): Promise<RefreshToken[]>;
   rotateRefreshToken(oldToken: string, newToken: RefreshToken): Promise<RefreshToken | null>;
+  rotateRefreshTokenAtomic(oldToken: string, newToken: string, userId: string, newExpiresISO: string): Promise<boolean>;
   deleteRefreshToken(token: string): Promise<boolean>;
   deleteRefreshTokensByUserId(userId: string): Promise<boolean>;
 
@@ -196,11 +198,52 @@ export class SqlJsStorage implements IStorage {
     });
   }
 
+  async rotateRefreshTokenAtomic(oldToken: string, newToken: string, userId: string, newExpiresISO: string): Promise<boolean> {
+    return db.tx(async () => {
+      try {
+        // Update old token to mark as used
+        const updateResult = db.exec(
+          `UPDATE refresh_tokens SET used_at = datetime('now'), replaced_by = ? WHERE token = ?`,
+          [newToken, oldToken]
+        );
+
+        if (updateResult.changes === 0) {
+          return false; // No rows updated, token not found
+        }
+
+        // Insert new token
+        db.exec(
+          `INSERT INTO refresh_tokens (id, user_id, token, created_at, expires_at) 
+           VALUES (?, ?, ?, datetime('now'), ?)`,
+          [randomUUID(), userId, newToken, newExpiresISO]
+        );
+
+        return true;
+      } catch (error) {
+        console.error("Atomic rotation error:", error);
+        return false;
+      }
+    });
+  }
+
   async deleteRefreshToken(token: string): Promise<boolean> {
     return db.tx(async () => {
       const result = db.exec("DELETE FROM refresh_tokens WHERE token = ?", [token]);
       return result.changes > 0;
     });
+  }
+
+  async getRefreshTokensByUserId(userId: string): Promise<RefreshToken[]> {
+    const results = db.all("SELECT * FROM refresh_tokens WHERE user_id = ? ORDER BY created_at DESC", [userId]);
+    return results.map(result => ({
+      id: result.id,
+      userId: result.user_id,
+      token: result.token,
+      createdAt: result.created_at,
+      expiresAt: result.expires_at,
+      usedAt: result.used_at,
+      replacedBy: result.replaced_by,
+    }));
   }
 
   async deleteRefreshTokensByUserId(userId: string): Promise<boolean> {

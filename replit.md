@@ -20,11 +20,14 @@ JWT authentication is implemented with RSA-256 signing using separate access tok
 - **Token Rotation**: Refresh tokens use a secure rotation mechanism where each refresh invalidates the old token and creates a new one atomically
 - **Usage Tracking**: Database tracks `used_at` and `replaced_by` fields to prevent token reuse attacks
 - **Atomic Operations**: Token rotation happens in database transactions to ensure consistency
+- **Expiry Storage**: Refresh token expiry stored as ISO strings for proper timestamp comparisons
+- **Security Validation**: Multi-layer validation checking token existence, usage status, expiry, and signature
 - **Token Introspection**: Validates access tokens and returns claims
 - **JWKS Endpoint**: Exposes public keys for JWT verification
 - **Authentication Middleware**: Protects routes and extracts user context
+- **Debug Endpoint**: GET `/debug/refresh?email=` with X-Debug-Token authentication for token inspection
 
-The refresh endpoint enforces that tokens must exist, not be expired, and have `used_at IS NULL` before allowing rotation. This prevents replay attacks and ensures one-time use of refresh tokens.
+The refresh endpoint enforces comprehensive validation: tokens must exist, not be expired, have `used_at IS NULL`, and pass signature verification before allowing rotation. This prevents replay attacks and ensures one-time use of refresh tokens. Debug logging shows specific failure reasons ("not found", "used", "expired", "sub mismatch").
 
 ## Frontend Architecture
 The client is built with React and uses Vite for development and building. It features a comprehensive dashboard for testing API endpoints, decoding JWT tokens, and managing users. The UI is built with shadcn/ui components and TailwindCSS for styling, providing an interactive documentation interface for the authentication service.
