@@ -54,3 +54,12 @@ PORT=3001
 JWT_ISSUER=auth-service
 PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+
+
+## Smoke Test
+Start server, then:
+npm run smoke
+# or override base URL:
+BASE_URL="https://<your-repl-url>" npm run smoke
+# or run on shell prompt
+bash scripts/smoke_auth.sh
