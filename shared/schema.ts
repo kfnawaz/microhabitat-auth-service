@@ -22,6 +22,8 @@ export const refreshTokens = sqliteTable("refresh_tokens", {
   token: text("token").notNull().unique(),
   createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
   expiresAt: text("expires_at").notNull(),
+  usedAt: text("used_at"),
+  replacedBy: text("replaced_by"),
 });
 
 // Migrations table

@@ -15,7 +15,16 @@ The server uses Express.js with TypeScript for the REST API, featuring a modular
 The system uses SQLite as the primary database with a custom sql.js integration that provides persistent file storage in `./data/auth.db`. The database schema includes users, refresh tokens, and migration tracking tables. Database operations are wrapped in a storage abstraction layer that handles user management, token operations, and password hashing/verification using bcrypt.
 
 ## Authentication System
-JWT authentication is implemented with RSA-256 signing using separate access tokens (15-minute expiry) and refresh tokens (30-day expiry). The system includes token introspection, refresh token rotation, and proper JWKS endpoint exposure for public key distribution. Authentication middleware protects routes and extracts user context from valid JWT tokens.
+JWT authentication is implemented with RSA-256 signing using separate access tokens (15-minute expiry) and refresh tokens (30-day expiry). The system includes comprehensive security features:
+
+- **Token Rotation**: Refresh tokens use a secure rotation mechanism where each refresh invalidates the old token and creates a new one atomically
+- **Usage Tracking**: Database tracks `used_at` and `replaced_by` fields to prevent token reuse attacks
+- **Atomic Operations**: Token rotation happens in database transactions to ensure consistency
+- **Token Introspection**: Validates access tokens and returns claims
+- **JWKS Endpoint**: Exposes public keys for JWT verification
+- **Authentication Middleware**: Protects routes and extracts user context
+
+The refresh endpoint enforces that tokens must exist, not be expired, and have `used_at IS NULL` before allowing rotation. This prevents replay attacks and ensures one-time use of refresh tokens.
 
 ## Frontend Architecture
 The client is built with React and uses Vite for development and building. It features a comprehensive dashboard for testing API endpoints, decoding JWT tokens, and managing users. The UI is built with shadcn/ui components and TailwindCSS for styling, providing an interactive documentation interface for the authentication service.

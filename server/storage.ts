@@ -15,6 +15,7 @@ export interface IStorage {
   // Refresh token operations
   createRefreshToken(token: RefreshToken): Promise<RefreshToken>;
   getRefreshToken(token: string): Promise<RefreshToken | undefined>;
+  rotateRefreshToken(oldToken: string, newToken: RefreshToken): Promise<RefreshToken | null>;
   deleteRefreshToken(token: string): Promise<boolean>;
   deleteRefreshTokensByUserId(userId: string): Promise<boolean>;
 
@@ -132,9 +133,9 @@ export class SqlJsStorage implements IStorage {
   async createRefreshToken(token: RefreshToken): Promise<RefreshToken> {
     return db.tx(async () => {
       db.exec(
-        `INSERT INTO refresh_tokens (id, user_id, token, created_at, expires_at) 
-         VALUES (?, ?, ?, ?, ?)`,
-        [token.id, token.userId, token.token, token.createdAt, token.expiresAt]
+        `INSERT INTO refresh_tokens (id, user_id, token, created_at, expires_at, used_at, replaced_by) 
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [token.id, token.userId, token.token, token.createdAt, token.expiresAt, token.usedAt || null, token.replacedBy || null]
       );
       return token;
     });
@@ -149,10 +150,50 @@ export class SqlJsStorage implements IStorage {
         token: result.token,
         createdAt: result.created_at,
         expiresAt: result.expires_at,
+        usedAt: result.used_at,
+        replacedBy: result.replaced_by,
       };
       return refreshToken;
     }
     return undefined;
+  }
+
+  async rotateRefreshToken(oldToken: string, newToken: RefreshToken): Promise<RefreshToken | null> {
+    return db.tx(async () => {
+      // First, check if the old token exists, is not expired, and hasn't been used
+      const oldTokenRecord = await this.getRefreshToken(oldToken);
+      
+      if (!oldTokenRecord) {
+        return null; // Token doesn't exist
+      }
+      
+      if (oldTokenRecord.usedAt) {
+        return null; // Token has already been used
+      }
+      
+      const now = new Date();
+      const expiresAt = new Date(oldTokenRecord.expiresAt);
+      
+      if (now > expiresAt) {
+        return null; // Token has expired
+      }
+      
+      // Mark old token as used and set replacement
+      const nowIsoString = now.toISOString();
+      db.exec(
+        `UPDATE refresh_tokens SET used_at = ?, replaced_by = ? WHERE token = ?`,
+        [nowIsoString, newToken.token, oldToken]
+      );
+      
+      // Insert new token
+      db.exec(
+        `INSERT INTO refresh_tokens (id, user_id, token, created_at, expires_at, used_at, replaced_by) 
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [newToken.id, newToken.userId, newToken.token, newToken.createdAt, newToken.expiresAt, null, null]
+      );
+      
+      return newToken;
+    });
   }
 
   async deleteRefreshToken(token: string): Promise<boolean> {

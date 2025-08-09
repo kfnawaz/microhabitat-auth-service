@@ -90,6 +90,8 @@ router.post("/auth/login", async (req, res) => {
       token: refreshToken,
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
+      usedAt: null,
+      replacedBy: null,
     };
 
     await storage.createRefreshToken(refreshTokenRecord);
@@ -117,7 +119,7 @@ router.post("/auth/login", async (req, res) => {
   }
 });
 
-// POST /auth/refresh
+// POST /auth/refresh - with proper token rotation
 router.post("/auth/refresh", async (req, res) => {
   try {
     const { refreshToken } = req.body;
@@ -126,58 +128,50 @@ router.post("/auth/refresh", async (req, res) => {
       return res.status(400).json({ message: "Refresh token required" });
     }
 
-    // Verify refresh token signature
+    // Verify refresh token signature first
     const payload = await verifyRefreshToken(
       refreshToken,
       env.PUBLIC_KEY_PEM,
       env.JWT_ISSUER
     );
 
-    // Check if token exists in database
-    const tokenRecord = await storage.getRefreshToken(refreshToken);
-    if (!tokenRecord) {
+    // Get user for new token generation
+    const user = await storage.getUser(payload.sub);
+    if (!user) {
       return res.status(401).json({ message: "Invalid refresh token" });
     }
 
-    // Check if token is expired
-    if (new Date() > new Date(tokenRecord.expiresAt)) {
-      await storage.deleteRefreshToken(refreshToken);
-      return res.status(401).json({ message: "Refresh token expired" });
-    }
-
-    // Get user
-    const user = await storage.getUser(tokenRecord.userId);
-    if (!user) {
-      return res.status(401).json({ message: "User not found" });
-    }
-
-    // Generate new tokens
+    // Generate new tokens with unique timestamp
     const newAccessToken = await signAccessToken(
-      { sub: user.id, role: user.role },
+      { sub: user.id, role: user.role, iat: Math.floor(Date.now() / 1000) },
       { privateKeyPEM: env.PRIVATE_KEY_PEM, issuer: env.JWT_ISSUER }
     );
 
     const newRefreshToken = await signRefreshToken(
-      { sub: user.id },
+      { sub: user.id, iat: Math.floor(Date.now() / 1000) },
       { privateKeyPEM: env.PRIVATE_KEY_PEM, issuer: env.JWT_ISSUER }
     );
 
-    // Delete old refresh token and create new one
-    await storage.deleteRefreshToken(refreshToken);
-    
+    // Create new refresh token record
     const newRefreshTokenRecord = {
       id: randomUUID(),
       userId: user.id,
       token: newRefreshToken,
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      usedAt: null,
+      replacedBy: null,
     };
 
-    await storage.createRefreshToken(newRefreshTokenRecord);
+    // Rotate tokens atomically - enforces: token exists, not expired, used_at IS NULL
+    const rotatedToken = await storage.rotateRefreshToken(refreshToken, newRefreshTokenRecord);
+    
+    if (!rotatedToken) {
+      return res.status(401).json({ message: "Invalid refresh token" });
+    }
 
     res.json({
       accessToken: newAccessToken,
-      refreshToken: newRefreshToken,
     });
   } catch (error) {
     console.error("Refresh error:", error);
