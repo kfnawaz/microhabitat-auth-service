@@ -1,0 +1,95 @@
+You are my coding assistant. Rebuild the “auth-service” using the **same API spec** and **@microliving/shared-lib**, but target **SQLite + Prisma** (NOT Postgres). No Docker.
+
+## Stack
+- Node.js + TypeScript
+- Express
+- Prisma with provider = "sqlite" (DB file at ./prisma/dev.db)
+- bcrypt (use bcrypt if argon2 is unavailable)
+- zod (schemas from @microliving/shared-lib)
+- cors, morgan
+- vitest, ESLint, Prettier
+
+## Dependencies
+Add dependency to our shared lib:
+"@microliving/shared-lib": "github:<YOUR_GH_ORG_OR_REPLIT_GIT>/shared-lib#v0.1.0"
+
+## Files
+- package.json, tsconfig.json, .eslintrc.cjs, .prettierrc
+- src/server.ts
+- src/env.ts (dotenv + zod)
+- src/prisma.ts (PrismaClient)
+- src/middleware/requireAuth.ts
+- src/routes/health.ts  GET /health
+- src/routes/jwks.ts    GET /.well-known/jwks.json
+- src/routes/auth.ts    POST /auth/register, POST /auth/login, POST /auth/refresh, POST /auth/introspect
+- prisma/schema.prisma (uses provider = "sqlite")
+- prisma/migrations (initial)
+- scripts/gen-keys.ts (dev helper using shared-lib generateKeyPair)
+- test/auth.test.ts
+- .env.example
+- README.md
+
+## .env.example
+DATABASE_URL="file:./prisma/dev.db"
+PORT=3001
+JWT_ISSUER=auth-service
+PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+DEV_GENERATE_KEYS=true
+
+## Prisma schema (SQLite)
+model User {
+  id            String         @id @default(uuid())
+  name          String
+  email         String         @unique
+  phone         String?
+  passwordHash  String
+  role          String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  RefreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+## Route behavior (unchanged)
+- GET /health -> { status: "ok", service: "auth-service" }
+- GET /.well-known/jwks.json -> use shared-lib publicJwkFromPEM + jwksResponse
+- POST /auth/register -> validate with shared-lib RegisterPayload, default role=tenant, hash pwd (bcrypt), return {id,name,email,role}
+- POST /auth/login -> validate with shared-lib LoginPayload, verify pwd, sign access(15m) + refresh(30d) using PRIVATE_KEY_PEM and shared-lib sign* helpers; store refresh token row
+- POST /auth/refresh -> verify refresh token (shared-lib), rotate tokens (delete old, insert new), return new pair
+- POST /auth/introspect -> verify access token; on success return { active:true, sub, role, iat, exp, iss }; on failure return { active:false } (HTTP 200)
+
+## Middleware: requireAuth
+- Verify Authorization: Bearer with shared-lib verifyAccessToken (PUBLIC_KEY_PEM, issuer)
+
+## Scripts
+- "dev": "tsx src/server.ts"
+- "build": "tsc -p ."
+- "migrate": "prisma migrate dev"
+- "generate": "prisma generate"
+- "studio": "prisma studio"
+- "lint": "eslint . --ext .ts"
+- "test": "vitest run"
+- "gen:keys": "tsx scripts/gen-keys.ts"
+
+## Tests (vitest)
+- Use DATABASE_URL="file:./prisma/test.db"
+- Register → Login → Introspect flow passes
+- JWKS endpoint returns a valid RSA key
+
+## After generation
+I should be able to run:
+- npm i
+- npm run migrate
+- npm run dev
+- curl /health, /auth/register, /auth/login, /auth/introspect, /.well-known/jwks.json
+
+Please generate all files and print the file tree plus post-setup steps.

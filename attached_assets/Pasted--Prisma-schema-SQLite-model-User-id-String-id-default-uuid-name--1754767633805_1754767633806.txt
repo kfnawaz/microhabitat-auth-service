@@ -1,0 +1,54 @@
+## Prisma schema (SQLite)
+model User {
+  id            String         @id @default(uuid())
+  name          String
+  email         String         @unique
+  phone         String?
+  passwordHash  String
+  role          String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  RefreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+## Route behavior (unchanged)
+- GET /health -> { status: "ok", service: "auth-service" }
+- GET /.well-known/jwks.json -> use shared-lib publicJwkFromPEM + jwksResponse
+- POST /auth/register -> validate with shared-lib RegisterPayload, default role=tenant, hash pwd (bcrypt), return {id,name,email,role}
+- POST /auth/login -> validate with shared-lib LoginPayload, verify pwd, sign access(15m) + refresh(30d) using PRIVATE_KEY_PEM and shared-lib sign* helpers; store refresh token row
+- POST /auth/refresh -> verify refresh token (shared-lib), rotate tokens (delete old, insert new), return new pair
+- POST /auth/introspect -> verify access token; on success return { active:true, sub, role, iat, exp, iss }; on failure return { active:false } (HTTP 200)
+
+## Middleware: requireAuth
+- Verify Authorization: Bearer with shared-lib verifyAccessToken (PUBLIC_KEY_PEM, issuer)
+
+## Scripts
+- "dev": "tsx src/server.ts"
+- "build": "tsc -p ."
+- "migrate": "prisma migrate dev"
+- "generate": "prisma generate"
+- "studio": "prisma studio"
+- "lint": "eslint . --ext .ts"
+- "test": "vitest run"
+- "gen:keys": "tsx scripts/gen-keys.ts"
+
+## Tests (vitest)
+- Use DATABASE_URL="file:./prisma/test.db"
+- Register → Login → Introspect flow passes
+- JWKS endpoint returns a valid RSA key
+
+## After generation
+I should be able to run:
+- npm i
+- npm run migrate
+- npm run dev
+- curl /health, /auth/register, /auth/login, /auth/introspect, /.well-known/jwks.json

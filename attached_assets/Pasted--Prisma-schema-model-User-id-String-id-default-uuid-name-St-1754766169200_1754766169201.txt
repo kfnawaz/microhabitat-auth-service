@@ -1,0 +1,62 @@
+## Prisma schema
+model User {
+  id            String         @id @default(uuid())
+  name          String
+  email         String         @unique
+  phone         String?
+  passwordHash  String
+  role          String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  RefreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+## Behavior & Route specs
+
+### GET /health
+Return { status: "ok", service: "auth-service" }
+
+### GET /.well-known/jwks.json
+- Read PUBLIC_KEY_PEM from env.
+- Convert to JWK using shared-lib publicJwkFromPEM(publicKeyPEM).
+- Return shared-lib jwksResponse(jwk).
+
+### POST /auth/register
+- Body validated by shared-lib RegisterPayload (name, email, password, phone?, role?).
+- Default role to 'tenant' if not provided (validate against shared-lib UserRole).
+- Hash password with argon2, create user, return { id, name, email, role }.
+
+### POST /auth/login
+- Body validated by shared-lib LoginPayload.
+- Find user by email; verify password.
+- Create access token (15m) using shared-lib signAccessToken({ sub: user.id, role }, { privateKeyPEM, issuer }).
+- Create refresh token (30d) using shared-lib signRefreshToken.
+- Persist refresh token (token string + expiresAt) in DB.
+- Return { accessToken, refreshToken, user: { id, name, email, role } }.
+
+### POST /auth/refresh
+- Body: { refreshToken }
+- Verify refresh token signature (shared-lib verifyRefreshToken).
+- Ensure token exists in DB and not expired.
+- Rotate: invalidate old (delete) and issue new pair.
+- Return { accessToken, refreshToken }.
+
+### POST /auth/introspect
+- Body: { token }
+- Verify token using shared-lib verifyAccessToken with PUBLIC_KEY_PEM and issuer.
+- Return shared-lib IntrospectResponse { active, sub, role, iat, exp, iss }.
+- If invalid, return { active:false } with 200 or 401 (choose 200 with active:false).
+
+### Middleware: requireAuth
+- Parse Authorization: Bearer.
+- Verify with verifyAccessToken.
+- Attach req.user = { sub, role }.

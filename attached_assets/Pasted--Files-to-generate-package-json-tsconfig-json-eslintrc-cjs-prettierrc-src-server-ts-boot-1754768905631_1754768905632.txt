@@ -1,0 +1,79 @@
+## Files to generate
+- package.json, tsconfig.json, .eslintrc.cjs, .prettierrc
+- src/server.ts (bootstrap + routes + graceful shutdown)
+- src/env.ts (dotenv + zod validation)
+- src/db/sqljs.ts
+  - Loads sql.js
+  - Opens DB from ./data/auth.db if exists, else creates new in-memory DB
+  - Runs migrations from src/migrations/*.sql in order, tracking in `_migrations` table
+  - Exposes helpers for parameterized queries and transactions
+  - On every write (INSERT/UPDATE/DELETE), **persistToFile()** that writes ./data/auth.db atomically (write temp then rename)
+- src/migrations/01_init.sql (DDL below)
+- src/middleware/requireAuth.ts (verify JWT with PUBLIC_KEY_PEM via shared-lib)
+- src/routes/health.ts (GET /health)
+- src/routes/jwks.ts (GET /.well-known/jwks.json)
+- src/routes/auth.ts (POST /auth/register, /auth/login, /auth/refresh, /auth/introspect)
+- scripts/migrate.ts (force run migrations and persist)
+- test/auth.test.ts (register → login → introspect)
+- .env.example
+- README.md
+
+## .env.example
+PORT=3001
+JWT_ISSUER=auth-service
+PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+
+## DDL (src/migrations/01_init.sql)
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS _migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+## Route behavior (must match spec)
+- GET /health -> { status:"ok", service:"auth-service" }
+- GET /.well-known/jwks.json -> use shared-lib publicJwkFromPEM + jwksResponse
+- POST /auth/register -> validate with shared-lib RegisterPayload; default role='tenant'; bcrypt hash; insert user; return {id,name,email,role}
+- POST /auth/login -> validate; verify pwd; sign access(15m) + refresh(30d) with shared-lib; insert refresh token row; return tokens + user
+- POST /auth/refresh -> verify refresh (shared-lib); check DB row & expiry; rotate tokens (delete old/insert new); return new pair
+- POST /auth/introspect -> verify access; return {active:true, sub, role, iat, exp, iss} or {active:false}
+
+## Implementation details
+- Use crypto-random UUIDs for ids (e.g., `crypto.randomUUID()`).
+- In src/db/sqljs.ts:
+  - Provide `exec(sql, params?)`, `get(sql, params?)`, `all(sql, params?)`, `tx(callback)` helpers.
+  - Use prepared statements with bound parameters.
+  - Implement `persistToFile()`:
+    - export DB to Uint8Array
+    - write to `./data/auth.db.tmp`
+    - fs.rename to `./data/auth.db`
+- Ensure `./data/` directory is created on startup.
+- On process exit SIGINT/SIGTERM, call `persistToFile()`.
+
+## Scripts
+- "dev": "tsx src/server.ts"
+- "migrate": "tsx scripts/migrate.ts"
+- "lint": "eslint . --ext .ts"
+- "test": "vitest run"
+
+## Tests (vitest)
+- Use a **separate** DB file `./data/test-auth.db` during tests (inject via env).
+- Test flow: register → login → introspect; JWKS returns RSA key; refresh rotates tokens.

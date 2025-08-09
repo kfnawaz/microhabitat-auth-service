@@ -1,0 +1,66 @@
+## Files
+- package.json, tsconfig.json, .eslintrc.cjs, .prettierrc
+- src/server.ts (bootstrap + routes)
+- src/env.ts (dotenv + zod validation)
+- src/db.ts (Kysely instance using pg.Pool)
+- src/migrations/*.sql (01_init.sql for tables)
+- src/middleware/requireAuth.ts (verify JWT with PUBLIC_KEY_PEM via shared-lib)
+- src/routes/health.ts (GET /health)
+- src/routes/jwks.ts (GET /.well-known/jwks.json)
+- src/routes/auth.ts (POST /auth/register, /auth/login, /auth/refresh, /auth/introspect)
+- scripts/migrate.ts (runs .sql files in order; records applied migrations)
+- test/auth.test.ts (register → login → introspect)
+- .env.example
+- README.md
+
+## .env.example
+DATABASE_URL="postgres://USER:PASSWORD@HOST:PORT/DB?sslmode=require"
+PORT=3001
+JWT_ISSUER=auth-service
+PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+
+## Database schema (01_init.sql)
+-- users
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  phone TEXT,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- refresh_tokens
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT UNIQUE NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+-- migrations journal
+CREATE TABLE IF NOT EXISTS _migrations (
+  id SERIAL PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+## Route behavior (same spec)
+- GET /health -> { status:"ok", service:"auth-service" }
+- GET /.well-known/jwks.json -> use shared-lib publicJwkFromPEM + jwksResponse
+- POST /auth/register -> validate (shared-lib), default role=tenant, hash with bcrypt, insert user, return {id,name,email,role}
+- POST /auth/login -> validate, verify pwd, sign access(15m) + refresh(30d) with shared-lib; insert refresh_token; return tokens + user
+- POST /auth/refresh -> verify refresh token (shared-lib), check DB row & expiry, rotate tokens (delete old/insert new), return new pair
+- POST /auth/introspect -> verify access token; return {active:true, sub, role, iat, exp, iss} or {active:false}
+
+## Scripts
+- "dev": "tsx src/server.ts"
+- "migrate": "tsx scripts/migrate.ts"
+- "lint": "eslint . --ext .ts"
+- "test": "vitest run"
+
+## Test
+- Use a separate DATABASE_URL for tests or a distinct schema.
+- Test flow: register → login → introspect; JWKS returns RSA key.
